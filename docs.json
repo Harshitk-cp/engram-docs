@@ -1,0 +1,108 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "Engram",
+  "colors": {
+    "primary": "#6366f1",
+    "light": "#a78bfa",
+    "dark": "#4f46e5"
+  },
+  "favicon": "/favicon.svg",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation",
+              "benchmarks"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/memory-types",
+              "concepts/scopes",
+              "concepts/confidence",
+              "concepts/contradiction",
+              "concepts/lifecycle",
+              "concepts/graph-retrieval"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/mcp",
+              "guides/langchain"
+            ]
+          },
+          {
+            "group": "Self-Hosting",
+            "pages": [
+              "self-hosting/docker",
+              "self-hosting/production"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "openapi": "openapi.yaml"
+      },
+      {
+        "tab": "SDK",
+        "groups": [
+          {
+            "group": "Python",
+            "pages": [
+              "sdk/overview"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg"
+  },
+  "background": {
+    "color": {
+      "dark": "#09090b"
+    }
+  },
+  "navbar": {
+    "links": [
+      {
+        "label": "GitHub",
+        "href": "https://github.com/Harshitk-cp/engram"
+      }
+    ],
+    "primary": {
+      "type": "button",
+      "label": "Get Started",
+      "href": "https://engram.to"
+    }
+  },
+  "search": {
+    "prompt": "Search Engram docs..."
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/Harshitk-cp/engram",
+      "x": "https://x.com/engrambyHakuya"
+    }
+  },
+  "fonts": {
+    "heading": {
+      "family": "Inter"
+    },
+    "body": {
+      "family": "Inter"
+    }
+  }
+}

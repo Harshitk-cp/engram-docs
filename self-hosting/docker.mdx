@@ -1,0 +1,116 @@
+---
+title: Docker Compose
+description: Run Engram on your own infrastructure in one command.
+---
+
+## Prerequisites
+
+- Docker and Docker Compose v2
+- An embedding provider API key (OpenAI, or set `EMBEDDING_PROVIDER=mock` for testing)
+
+## Quick start
+
+```bash
+git clone https://github.com/Harshitk-cp/engram
+cd engram
+cp .env.example .env
+```
+
+Edit `.env`:
+
+```bash
+# Required
+ENGRAM_SETUP_TOKEN=change-this-to-a-secret-token
+
+# Embeddings (choose one)
+EMBEDDING_PROVIDER=openai
+OPENAI_API_KEY=sk-...
+
+# LLM for contradiction detection (optional — omit for embedding-only mode)
+LLM_PROVIDER=anthropic
+ANTHROPIC_API_KEY=sk-ant-...
+# or: LLM_PROVIDER=none  (embedding-only, zero LLM calls on store path)
+```
+
+Start everything:
+
+```bash
+docker compose up -d --wait
+curl http://localhost:8080/health
+# {"status":"ok"}
+```
+
+## Services
+
+The Docker Compose setup includes three services:
+
+| Service | Description |
+|---|---|
+| `postgres` | PostgreSQL 16 with pgvector extension |
+| `migrate` | Runs database migrations and exits |
+| `server` | The Engram Go API server |
+
+## Configuration
+
+All configuration is via environment variables:
+
+### Core
+
+| Variable | Default | Description |
+|---|---|---|
+| `SERVER_PORT` | `8080` | HTTP port |
+| `DATABASE_URL` | — | PostgreSQL connection string |
+| `ENGRAM_SETUP_TOKEN` | — | Token required to create tenants |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+
+### Embeddings
+
+| Variable | Default | Description |
+|---|---|---|
+| `EMBEDDING_PROVIDER` | `openai` | `openai` or `mock` |
+| `OPENAI_API_KEY` | — | Required when `EMBEDDING_PROVIDER=openai` |
+
+### LLM
+
+| Variable | Default | Description |
+|---|---|---|
+| `LLM_PROVIDER` | `openai` | `openai`, `anthropic`, `gemini`, `cerebras`, `mock`, `none` |
+| `OPENAI_API_KEY` | — | For `LLM_PROVIDER=openai` |
+| `ANTHROPIC_API_KEY` | — | For `LLM_PROVIDER=anthropic` |
+
+<Tip>
+  Set `LLM_PROVIDER=none` to run in **embedding-only mode**. The memory store path makes zero external LLM API calls. Contradiction detection uses cosine similarity + text heuristics instead. Recommended for high-throughput production deployments.
+</Tip>
+
+### Rate limiting
+
+| Variable | Default | Description |
+|---|---|---|
+| `RATE_LIMIT_RPS` | `100` | Requests per second per tenant |
+| `RATE_LIMIT_BURST` | `20` | Burst allowance |
+
+## Health check
+
+```bash
+curl http://localhost:8080/health
+# {"status":"ok"}
+
+curl http://localhost:8080/metrics
+# Server metrics JSON
+```
+
+## Stopping and resetting
+
+```bash
+# Stop without losing data
+docker compose down
+
+# Stop and wipe all data (clean slate)
+docker compose down -v
+```
+
+## Next steps
+
+<Card title="Production deployment" icon="shield" href="/self-hosting/production">
+  Hardening checklist, connection pooling, HA Postgres, monitoring.
+</Card>

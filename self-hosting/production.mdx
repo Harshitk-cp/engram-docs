@@ -1,0 +1,198 @@
+---
+title: Production Deployment
+description: Hardening checklist, connection pooling, monitoring, and HA Postgres for production Engram deployments.
+---
+
+## Checklist before going live
+
+<Steps>
+  <Step title="Rotate the setup token">
+    Change `ENGRAM_SETUP_TOKEN` to a random secret before exposing the server to any network. This token creates tenants — treat it like a root password.
+
+    ```bash
+    openssl rand -hex 32
+    ```
+  </Step>
+  <Step title="Use managed Postgres">
+    Replace the Docker Compose Postgres with a managed database that has automated backups and point-in-time recovery. Recommended: **Neon**, **Supabase**, or **AWS RDS** with pgvector enabled.
+
+    ```bash
+    DATABASE_URL=postgresql://user:pass@your-db-host:5432/engram?sslmode=require
+    ```
+  </Step>
+  <Step title="Set LLM_PROVIDER=none for high throughput">
+    If you don't need LLM-based contradiction detection, set `LLM_PROVIDER=none`. This eliminates all external API calls on the `POST /v1/memories` hot path and reduces P99 latency from ~3s to under 150ms.
+  </Step>
+  <Step title="Restrict network access">
+    Engram's API should not be directly internet-accessible in most deployments. Put it behind a reverse proxy (Nginx, Caddy, or a cloud load balancer) and restrict the setup endpoint:
+
+    ```nginx
+    location /v1/setup {
+        allow 10.0.0.0/8;
+        deny all;
+    }
+    ```
+  </Step>
+  <Step title="Configure rate limits">
+    Set per-tenant rate limits appropriate for your expected traffic:
+
+    ```bash
+    RATE_LIMIT_RPS=200
+    RATE_LIMIT_BURST=50
+    ```
+  </Step>
+</Steps>
+
+---
+
+## Connection pooling
+
+Engram opens one connection per request by default. At high QPS, add PgBouncer in front of Postgres:
+
+```yaml
+# docker-compose.production.yml
+pgbouncer:
+  image: edoburu/pgbouncer
+  environment:
+    DATABASE_URL: postgresql://user:pass@postgres:5432/engram
+    POOL_MODE: transaction
+    MAX_CLIENT_CONN: 1000
+    DEFAULT_POOL_SIZE: 25
+  ports:
+    - "5432:5432"
+```
+
+Point `DATABASE_URL` at PgBouncer, not Postgres directly.
+
+---
+
+## Reverse proxy with TLS
+
+### Caddy (simplest)
+
+```
+engram.yourdomain.com {
+    reverse_proxy localhost:8080
+}
+```
+
+Caddy handles TLS automatically via Let's Encrypt.
+
+### Nginx
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name engram.yourdomain.com;
+
+    ssl_certificate     /etc/letsencrypt/live/engram.yourdomain.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/engram.yourdomain.com/privkey.pem;
+
+    location / {
+        proxy_pass http://localhost:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_read_timeout 30s;
+    }
+}
+```
+
+---
+
+## Environment variables (production)
+
+```bash
+# Server
+SERVER_PORT=8080
+LOG_LEVEL=warn          # reduce log volume in production
+
+# Database — use your managed Postgres URL
+DATABASE_URL=postgresql://user:pass@db-host:5432/engram?sslmode=require
+
+# Auth
+ENGRAM_SETUP_TOKEN=<random-secret-from-openssl-rand>
+
+# Embeddings
+EMBEDDING_PROVIDER=openai
+OPENAI_API_KEY=sk-...
+
+# LLM (set to none for embedding-only mode)
+LLM_PROVIDER=none
+
+# Rate limiting
+RATE_LIMIT_RPS=200
+RATE_LIMIT_BURST=50
+```
+
+---
+
+## Health checks
+
+Use the health endpoint for load balancer probes:
+
+```bash
+GET /health
+# {"status":"ok"}
+```
+
+Recommended probe configuration:
+- **Interval:** 10s
+- **Timeout:** 5s
+- **Unhealthy threshold:** 3 consecutive failures
+
+---
+
+## Monitoring
+
+Engram exposes a JSON metrics endpoint:
+
+```bash
+GET /metrics
+```
+
+Key metrics to alert on:
+
+| Metric | Alert threshold |
+|---|---|
+| `recall_latency_p95` | > 500ms |
+| `memory_store_errors` | > 1% error rate |
+| `database_connections` | > 80% of pool |
+| `decay_job_last_run` | > 2 hours ago |
+
+For Prometheus scraping, a native `/metrics` endpoint in Prometheus exposition format is on the roadmap (P4-5).
+
+---
+
+## Backup and recovery
+
+### Neon / Supabase
+
+Both support point-in-time recovery (PITR) out of the box. No additional configuration needed.
+
+### Self-managed Postgres
+
+Set up `pg_dump` on a cron:
+
+```bash
+# Daily backup to S3
+0 2 * * * pg_dump $DATABASE_URL | gzip | aws s3 cp - s3://your-bucket/engram/$(date +%Y%m%d).sql.gz
+```
+
+<Warning>
+  Engram stores embeddings as pgvector columns. Ensure your backup process includes the pgvector extension and that the restore environment also has pgvector installed.
+</Warning>
+
+---
+
+## Scaling
+
+Engram is stateless on the HTTP path — the only shared state is Postgres. To scale horizontally:
+
+1. Run multiple server instances behind a load balancer
+2. Ensure all instances point to the same `DATABASE_URL`
+3. Background workers (decay, consolidation) use Postgres advisory locks to prevent duplicate runs — only one instance runs them at a time, regardless of replica count
+
+```bash
+# Scale to 3 replicas on Fly.io
+fly scale count 3
+```

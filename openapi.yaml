@@ -1,0 +1,1755 @@
+openapi: 3.1.0
+info:
+  title: Engram API
+  version: 1.0.0
+  description: Memory infrastructure for AI agents — with calibrated confidence, contradiction detection, and lifecycle management.
+  contact:
+    name: Engram
+    url: https://engram.to
+
+servers:
+  - url: http://localhost:8080
+    description: Local development
+
+security:
+  - BearerAuth: []
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: API key with `mk_` or `rk_` prefix
+
+  schemas:
+    Memory:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        agent_id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [preference, fact, decision, constraint]
+        content:
+          type: string
+        source:
+          type: string
+          enum: [explicit_statement, implicit_inference, behavioral_signal]
+        confidence:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+        tier:
+          type: string
+          enum: [hot, warm, cold, archive]
+        reinforcement_count:
+          type: integer
+        access_count:
+          type: integer
+        decay_rate:
+          type: number
+          format: float
+        metadata:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Agent:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        external_id:
+          type: string
+        name:
+          type: string
+        tenant_id:
+          type: string
+          format: uuid
+        metadata:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+
+    Episode:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        agent_id:
+          type: string
+          format: uuid
+        raw_content:
+          type: string
+        conversation_id:
+          type: string
+        outcome:
+          type: string
+          enum: [success, failure, neutral, unknown]
+        confidence:
+          type: number
+          format: float
+        occurred_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
+
+tags:
+  - name: Memories
+    description: Store, recall, and manage semantic memories
+  - name: Agents
+    description: Create and manage agents
+  - name: Episodes
+    description: Episodic memory — raw experiences
+  - name: Cognitive
+    description: Decay, consolidation, working memory, metacognition
+  - name: Graph
+    description: Entity and relationship graph queries
+  - name: Procedures
+    description: Procedural memory — learned skills
+  - name: Schemas
+    description: Schema memory — mental models
+  - name: Learning
+    description: Outcome recording and implicit feedback
+  - name: Keys
+    description: API key management
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      operationId: getHealth
+      security: []
+      responses:
+        "200":
+          description: Server is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  /v1/setup:
+    post:
+      summary: Bootstrap tenant
+      description: Creates a new tenant and returns a master API key. Protected by X-Setup-Token header.
+      operationId: setup
+      security: []
+      parameters:
+        - name: X-Setup-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [org_name]
+              properties:
+                org_name:
+                  type: string
+                  example: My Company
+      responses:
+        "201":
+          description: Tenant created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant_id:
+                    type: string
+                    format: uuid
+                  api_key:
+                    type: string
+                    example: mk_a1b2c3d4...
+                  message:
+                    type: string
+
+  # ---------------------------------------------------------------------------
+  # Keys
+  # ---------------------------------------------------------------------------
+  /v1/keys:
+    post:
+      summary: Create API key
+      tags: [Keys]
+      operationId: createKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  example: production
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                    enum: [read, write, admin]
+                  example: [read, write]
+      responses:
+        "201":
+          description: Key created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  name:
+                    type: string
+                  key_prefix:
+                    type: string
+                  api_key:
+                    type: string
+                    description: Full key value — shown only once
+                  scopes:
+                    type: array
+                    items:
+                      type: string
+                  created_at:
+                    type: string
+                    format: date-time
+
+    get:
+      summary: List API keys
+      tags: [Keys]
+      operationId: listKeys
+      responses:
+        "200":
+          description: Key list (never returns full key values)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  keys:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        name:
+                          type: string
+                        key_prefix:
+                          type: string
+                        scopes:
+                          type: array
+                          items:
+                            type: string
+                        last_used_at:
+                          type: string
+                          format: date-time
+                        created_at:
+                          type: string
+                          format: date-time
+
+  /v1/keys/{id}:
+    delete:
+      summary: Revoke API key
+      tags: [Keys]
+      operationId: revokeKey
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Key revoked
+
+  # ---------------------------------------------------------------------------
+  # Agents
+  # ---------------------------------------------------------------------------
+  /v1/agents:
+    get:
+      summary: List agents
+      tags: [Agents]
+      operationId: listAgents
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: Agent list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  agents:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Agent"
+                  count:
+                    type: integer
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+
+    post:
+      summary: Create agent
+      tags: [Agents]
+      operationId: createAgent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [external_id, name]
+              properties:
+                external_id:
+                  type: string
+                  example: user-123
+                name:
+                  type: string
+                  example: Alice's Assistant
+                metadata:
+                  type: object
+                  additionalProperties: true
+      responses:
+        "201":
+          description: Agent created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Agent"
+
+  /v1/agents/{id}:
+    get:
+      summary: Get agent
+      tags: [Agents]
+      operationId: getAgent
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Agent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Agent"
+
+    delete:
+      summary: Delete agent
+      description: Deletes the agent and all its associated memories, episodes, procedures, and schemas.
+      tags: [Agents]
+      operationId: deleteAgent
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Agent deleted
+
+  /v1/agents/{id}/mind:
+    get:
+      summary: Get agent mind
+      description: Returns the agent's full mental state — semantic memories, episodes, procedures, and schemas in one call.
+      tags: [Agents]
+      operationId: getAgentMind
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Agent mind snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  agent_id:
+                    type: string
+                    format: uuid
+                  memories:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Memory"
+                  episodes:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Episode"
+                  procedures:
+                    type: array
+                    items:
+                      type: object
+                  schemas:
+                    type: array
+                    items:
+                      type: object
+
+  /v1/agents/{id}/tier-stats:
+    get:
+      summary: Get tier statistics
+      tags: [Agents]
+      operationId: getAgentTierStats
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Memory tier distribution
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  hot:
+                    type: integer
+                  warm:
+                    type: integer
+                  cold:
+                    type: integer
+                  archive:
+                    type: integer
+                  total:
+                    type: integer
+
+  /v1/agents/{id}/hot-memories:
+    get:
+      summary: Get hot-tier memories
+      description: Returns memories with confidence > 0.85. Use for prompt injection at session start.
+      tags: [Agents]
+      operationId: getHotMemories
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Hot memories
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Memory"
+
+  /v1/agents/{id}/policies:
+    get:
+      summary: Get memory policies
+      tags: [Agents]
+      operationId: getAgentPolicies
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Memory policies
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+
+    put:
+      summary: Update memory policies
+      tags: [Agents]
+      operationId: upsertAgentPolicies
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Updated policy
+
+  /v1/agents/{id}/learning/stats:
+    get:
+      summary: Get learning statistics
+      tags: [Agents]
+      operationId: getAgentLearningStats
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Learning stats
+
+  # ---------------------------------------------------------------------------
+  # Memories
+  # ---------------------------------------------------------------------------
+  /v1/memories:
+    post:
+      summary: Store memory
+      tags: [Memories]
+      operationId: storeMemory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id, content]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                content:
+                  type: string
+                  example: User prefers dark mode in all interfaces
+                type:
+                  type: string
+                  enum: [preference, fact, decision, constraint]
+                  description: If omitted, auto-classified via LLM (requires LLM provider)
+                source:
+                  type: string
+                  enum: [explicit_statement, implicit_inference, behavioral_signal]
+                  default: explicit_statement
+                confidence:
+                  type: number
+                  format: float
+                  description: Initial confidence [0,1]. Defaults to evidence-type prior.
+                metadata:
+                  type: object
+                  additionalProperties: true
+      responses:
+        "201":
+          description: Memory stored
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Memory"
+                  - type: object
+                    properties:
+                      reinforced:
+                        type: boolean
+                        description: True if this memory reinforced an existing similar belief
+                      tier:
+                        type: string
+                        enum: [hot, warm, cold, archive]
+                      tier_reason:
+                        type: string
+
+  /v1/memories/recall:
+    get:
+      summary: Recall memories
+      description: Hybrid vector + graph recall. Returns the most relevant memories for the query.
+      tags: [Memories]
+      operationId: recallMemories
+      parameters:
+        - name: agent_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: query
+          in: query
+          required: true
+          schema:
+            type: string
+          example: What are this user's technical preferences?
+        - name: top_k
+          in: query
+          schema:
+            type: integer
+            default: 10
+            maximum: 100
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [preference, fact, decision, constraint]
+        - name: min_confidence
+          in: query
+          schema:
+            type: number
+            format: float
+            default: 0.6
+        - name: graph_weight
+          in: query
+          schema:
+            type: number
+            format: float
+            default: 0.4
+            description: 0–1 blend weight for graph traversal vs. vector search
+        - name: max_hops
+          in: query
+          schema:
+            type: integer
+            default: 2
+      responses:
+        "200":
+          description: Recalled memories
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  memories:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/Memory"
+                        - type: object
+                          properties:
+                            score:
+                              type: number
+                              format: float
+                              description: Combined vector+graph relevance score
+                  query:
+                    type: string
+                  count:
+                    type: integer
+
+  /v1/memories/extract:
+    post:
+      summary: Extract memories from conversation
+      description: Uses the LLM to extract and optionally store discrete memories from a conversation. Requires LLM provider.
+      tags: [Memories]
+      operationId: extractMemories
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id, conversation]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                conversation:
+                  type: array
+                  items:
+                    type: object
+                    required: [role, content]
+                    properties:
+                      role:
+                        type: string
+                        enum: [user, assistant]
+                      content:
+                        type: string
+                auto_store:
+                  type: boolean
+                  default: true
+      responses:
+        "200":
+          description: Extracted memories
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  extracted:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        type:
+                          type: string
+                        content:
+                          type: string
+                        confidence:
+                          type: number
+                        evidence_type:
+                          type: string
+                        id:
+                          type: string
+                          format: uuid
+                          description: Set if auto_store=true
+                  count:
+                    type: integer
+
+  /v1/memories/{id}:
+    get:
+      summary: Get memory
+      tags: [Memories]
+      operationId: getMemory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Memory
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Memory"
+                  - type: object
+                    properties:
+                      tier:
+                        type: string
+                      tier_reason:
+                        type: string
+
+    delete:
+      summary: Delete memory
+      tags: [Memories]
+      operationId: deleteMemory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Memory deleted
+
+  /v1/memories/{id}/restore:
+    post:
+      summary: Restore archived memory
+      tags: [Memories]
+      operationId: restoreMemory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Memory restored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Memory"
+
+  /v1/memories/{id}/mutations:
+    get:
+      summary: Get mutation history
+      description: Returns the full audit trail of confidence changes for a memory.
+      tags: [Memories]
+      operationId: getMemoryMutations
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Mutation log
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mutations:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        timestamp:
+                          type: string
+                          format: date-time
+                        source:
+                          type: string
+                        old_confidence:
+                          type: number
+                        new_confidence:
+                          type: number
+                        reason:
+                          type: string
+
+  # ---------------------------------------------------------------------------
+  # Episodes
+  # ---------------------------------------------------------------------------
+  /v1/episodes:
+    post:
+      summary: Create episode
+      tags: [Episodes]
+      operationId: createEpisode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id, raw_content]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                raw_content:
+                  type: string
+                conversation_id:
+                  type: string
+                occurred_at:
+                  type: string
+                  format: date-time
+                outcome:
+                  type: string
+                  enum: [success, failure, neutral, unknown]
+      responses:
+        "201":
+          description: Episode created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Episode"
+
+  /v1/episodes/recall:
+    get:
+      summary: Recall episodes
+      tags: [Episodes]
+      operationId: recallEpisodes
+      parameters:
+        - name: agent_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: query
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: top_k
+          in: query
+          schema:
+            type: integer
+            default: 10
+      responses:
+        "200":
+          description: Episodes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  episodes:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Episode"
+                  count:
+                    type: integer
+
+  /v1/episodes/{id}:
+    get:
+      summary: Get episode
+      tags: [Episodes]
+      operationId: getEpisode
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Episode
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Episode"
+
+  /v1/episodes/{id}/outcome:
+    post:
+      summary: Record episode outcome
+      tags: [Episodes]
+      operationId: recordEpisodeOutcome
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome]
+              properties:
+                outcome:
+                  type: string
+                  enum: [success, failure, neutral, unknown]
+                description:
+                  type: string
+      responses:
+        "200":
+          description: Outcome recorded
+
+  /v1/episodes/{id}/associations:
+    get:
+      summary: Get episode associations
+      tags: [Episodes]
+      operationId: getEpisodeAssociations
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Associated memories
+
+  # ---------------------------------------------------------------------------
+  # Cognitive
+  # ---------------------------------------------------------------------------
+  /v1/cognitive/decay:
+    post:
+      summary: Trigger memory decay
+      description: Applies confidence decay to all memories for an agent. Archives memories that fall below the threshold.
+      tags: [Cognitive]
+      operationId: triggerDecay
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+      responses:
+        "200":
+          description: Decay results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  memories_decayed:
+                    type: integer
+                  memories_archived:
+                    type: integer
+                  episodes_decayed:
+                    type: integer
+
+  /v1/cognitive/consolidate:
+    post:
+      summary: Trigger consolidation
+      description: Runs the consolidation pipeline — episodes → beliefs → procedures → schemas.
+      tags: [Cognitive]
+      operationId: triggerConsolidation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                scope:
+                  type: string
+                  enum: [recent, full]
+                  default: recent
+      responses:
+        "200":
+          description: Consolidation results
+
+  /v1/cognitive/health:
+    get:
+      summary: Get memory health
+      description: Returns aggregate health statistics — confidence distribution, contradiction count, staleness, learning velocity.
+      tags: [Cognitive]
+      operationId: getMemoryHealth
+      parameters:
+        - name: agent_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Memory health
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  overall_score:
+                    type: number
+                    format: float
+                  tier_distribution:
+                    type: object
+                    properties:
+                      hot:
+                        type: integer
+                      warm:
+                        type: integer
+                      cold:
+                        type: integer
+                      archive:
+                        type: integer
+                  contradiction_count:
+                    type: integer
+                  stale_count:
+                    type: integer
+                  learning_velocity:
+                    type: number
+                    format: float
+
+  /v1/cognitive/activate:
+    post:
+      summary: Activate working memory
+      description: Primes working memory for a task by retrieving and activating relevant memories.
+      tags: [Cognitive]
+      operationId: activateWorkingMemory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id, query]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                query:
+                  type: string
+                goal:
+                  type: string
+      responses:
+        "200":
+          description: Working memory session
+
+  /v1/cognitive/session:
+    get:
+      summary: Get working memory session
+      tags: [Cognitive]
+      operationId: getWorkingMemorySession
+      parameters:
+        - name: agent_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Session
+
+    delete:
+      summary: Clear working memory session
+      tags: [Cognitive]
+      operationId: clearWorkingMemorySession
+      parameters:
+        - name: agent_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Session cleared
+
+  /v1/cognitive/goal:
+    put:
+      summary: Update working memory goal
+      tags: [Cognitive]
+      operationId: updateWorkingMemoryGoal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id, goal]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                goal:
+                  type: string
+      responses:
+        "200":
+          description: Goal updated
+
+  /v1/cognitive/reflect:
+    post:
+      summary: Metacognitive reflection
+      description: Triggers self-assessment of the agent's knowledge state.
+      tags: [Cognitive]
+      operationId: reflect
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                focus:
+                  type: string
+                  enum: [confidence, uncertainty, strategy, all]
+                  default: all
+      responses:
+        "200":
+          description: Reflection result
+
+  /v1/cognitive/confidence:
+    get:
+      summary: Assess confidence on topic
+      tags: [Cognitive]
+      operationId: assessConfidence
+      parameters:
+        - name: agent_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: query
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Confidence assessment
+
+  /v1/cognitive/uncertainty:
+    get:
+      summary: Detect uncertainty
+      description: Surfaces areas of low confidence, active contradictions, and knowledge gaps.
+      tags: [Cognitive]
+      operationId: detectUncertainty
+      parameters:
+        - name: agent_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: topic
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Uncertainty report
+
+  /v1/cognitive/confidence/stats:
+    get:
+      summary: Get confidence stats for a memory
+      tags: [Cognitive]
+      operationId: getConfidenceStats
+      parameters:
+        - name: memory_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Confidence history and stats
+
+  /v1/cognitive/confidence/reinforce:
+    post:
+      summary: Manually reinforce a memory
+      tags: [Cognitive]
+      operationId: reinforceMemory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [memory_id]
+              properties:
+                memory_id:
+                  type: string
+                  format: uuid
+                boost:
+                  type: number
+                  format: float
+                  default: 0.1
+      responses:
+        "200":
+          description: Reinforced
+
+  /v1/cognitive/confidence/penalize:
+    post:
+      summary: Manually penalise a memory
+      tags: [Cognitive]
+      operationId: penalizeMemory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [memory_id]
+              properties:
+                memory_id:
+                  type: string
+                  format: uuid
+                penalty:
+                  type: number
+                  format: float
+                  default: 0.15
+      responses:
+        "200":
+          description: Penalised
+
+  # ---------------------------------------------------------------------------
+  # Graph
+  # ---------------------------------------------------------------------------
+  /v1/graph/entities:
+    get:
+      summary: List entities
+      tags: [Graph]
+      operationId: listEntities
+      parameters:
+        - name: agent_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Entity list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entities:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        name:
+                          type: string
+                        entity_type:
+                          type: string
+                        aliases:
+                          type: array
+                          items:
+                            type: string
+                        memory_count:
+                          type: integer
+                  count:
+                    type: integer
+
+  /v1/graph/relationships:
+    get:
+      summary: Get relationships
+      tags: [Graph]
+      operationId: getRelationships
+      parameters:
+        - name: agent_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: memory_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Relationship list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  relationships:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        source_id:
+                          type: string
+                          format: uuid
+                        target_id:
+                          type: string
+                          format: uuid
+                        relation_type:
+                          type: string
+                          enum: [entity_link, causal, temporal, thematic, contradicts, supports, derived_from, supersedes]
+                        strength:
+                          type: number
+                          format: float
+                        traversal_count:
+                          type: integer
+                  count:
+                    type: integer
+
+  /v1/graph/traverse:
+    post:
+      summary: Traverse graph
+      tags: [Graph]
+      operationId: traverseGraph
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [start_ids]
+              properties:
+                start_ids:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                relation_types:
+                  type: array
+                  items:
+                    type: string
+                max_depth:
+                  type: integer
+                  default: 2
+      responses:
+        "200":
+          description: Traversal result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  paths:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: array
+                          items:
+                            type: string
+                            format: uuid
+                        path_length:
+                          type: integer
+                        total_strength:
+                          type: number
+                  memories:
+                    type: array
+                    items:
+                      type: object
+
+  # ---------------------------------------------------------------------------
+  # Procedures
+  # ---------------------------------------------------------------------------
+  /v1/procedures/match:
+    post:
+      summary: Match procedures
+      description: Finds procedural memories whose trigger pattern matches the input.
+      tags: [Procedures]
+      operationId: matchProcedures
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id, trigger]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                trigger:
+                  type: string
+                top_k:
+                  type: integer
+                  default: 5
+      responses:
+        "200":
+          description: Matched procedures
+
+  /v1/procedures/learn:
+    post:
+      summary: Learn procedure from episode
+      tags: [Procedures]
+      operationId: learnProcedure
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [episode_id]
+              properties:
+                episode_id:
+                  type: string
+                  format: uuid
+      responses:
+        "201":
+          description: Procedure learned
+
+  /v1/procedures/{id}:
+    get:
+      summary: Get procedure
+      tags: [Procedures]
+      operationId: getProcedure
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Procedure
+
+  /v1/procedures/{id}/outcome:
+    post:
+      summary: Record procedure outcome
+      tags: [Procedures]
+      operationId: recordProcedureOutcome
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome]
+              properties:
+                outcome:
+                  type: string
+                  enum: [success, failure, neutral]
+      responses:
+        "200":
+          description: Outcome recorded
+
+  # ---------------------------------------------------------------------------
+  # Schemas
+  # ---------------------------------------------------------------------------
+  /v1/schemas:
+    get:
+      summary: List schemas
+      tags: [Schemas]
+      operationId: listSchemas
+      parameters:
+        - name: agent_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Schema list
+
+  /v1/schemas/match:
+    post:
+      summary: Match schemas
+      tags: [Schemas]
+      operationId: matchSchemas
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id, query]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                query:
+                  type: string
+      responses:
+        "200":
+          description: Matched schemas
+
+  /v1/schemas/detect:
+    post:
+      summary: Detect schema patterns
+      description: Analyses the agent's memories and derives higher-order mental models.
+      tags: [Schemas]
+      operationId: detectSchemas
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+      responses:
+        "200":
+          description: Detected schemas
+
+  /v1/schemas/{id}:
+    get:
+      summary: Get schema
+      tags: [Schemas]
+      operationId: getSchema
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Schema
+
+    delete:
+      summary: Delete schema
+      tags: [Schemas]
+      operationId: deleteSchema
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Deleted
+
+  /v1/schemas/{id}/contradict:
+    post:
+      summary: Contradict schema
+      tags: [Schemas]
+      operationId: contradictSchema
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [evidence]
+              properties:
+                evidence:
+                  type: string
+      responses:
+        "200":
+          description: Contradiction recorded
+
+  /v1/schemas/{id}/validate:
+    post:
+      summary: Validate schema
+      tags: [Schemas]
+      operationId: validateSchema
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Validation result
+
+  # ---------------------------------------------------------------------------
+  # Learning
+  # ---------------------------------------------------------------------------
+  /v1/learning/outcome:
+    post:
+      summary: Record learning outcome
+      tags: [Learning]
+      operationId: recordOutcome
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [memory_id, outcome]
+              properties:
+                memory_id:
+                  type: string
+                  format: uuid
+                outcome:
+                  type: string
+                  enum: [success, failure, neutral]
+      responses:
+        "200":
+          description: Outcome recorded
+
+  /v1/learning/detect-feedback:
+    post:
+      summary: Detect implicit feedback
+      description: Analyses a conversation for implicit positive/negative signals about existing memories.
+      tags: [Learning]
+      operationId: detectImplicitFeedback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id, conversation]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                conversation:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      role:
+                        type: string
+                      content:
+                        type: string
+      responses:
+        "200":
+          description: Detected feedback signals
+
+  /v1/feedback:
+    post:
+      summary: Record explicit feedback
+      tags: [Learning]
+      operationId: createFeedback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id, signal]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                memory_id:
+                  type: string
+                  format: uuid
+                signal:
+                  type: string
+                  enum: [positive, negative, neutral]
+                note:
+                  type: string
+      responses:
+        "201":
+          description: Feedback recorded

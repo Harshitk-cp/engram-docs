@@ -1,0 +1,16 @@
+<svg width="120" height="28" viewBox="0 0 120 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <circle cx="14" cy="14" r="12" stroke="url(#lg2)" stroke-width="1.5"/>
+  <circle cx="14" cy="8" r="2.5" fill="url(#lg2)"/>
+  <circle cx="8.5" cy="17.5" r="2" fill="url(#lg2)" opacity="0.75"/>
+  <circle cx="19.5" cy="17.5" r="2" fill="url(#lg2)" opacity="0.75"/>
+  <line x1="14" y1="10.5" x2="9.5" y2="16" stroke="url(#lg2)" stroke-width="1.2" opacity="0.5"/>
+  <line x1="14" y1="10.5" x2="18.5" y2="16" stroke="url(#lg2)" stroke-width="1.2" opacity="0.5"/>
+  <line x1="10.5" y1="17.5" x2="17.5" y2="17.5" stroke="url(#lg2)" stroke-width="1" opacity="0.3"/>
+  <text x="32" y="19" font-family="Inter, -apple-system, sans-serif" font-size="15" font-weight="600" fill="#09090b" letter-spacing="-0.3">engram</text>
+  <defs>
+    <linearGradient id="lg2" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7c3aed"/>
+      <stop offset="1" stop-color="#4f46e5"/>
+    </linearGradient>
+  </defs>
+</svg>

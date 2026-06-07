@@ -1,0 +1,109 @@
+---
+title: Introduction
+description: Memory infrastructure for AI agents — with calibrated confidence, contradiction detection, and lifecycle management.
+---
+
+## What is Engram?
+
+Engram is **memory infrastructure for AI agents**. It is a REST API + SDK that gives your agents persistent, reliable memory — not just storage and retrieval, but a cognitive layer that tracks *how confident* the agent should be about each thing it knows.
+
+Most memory systems treat every stored fact as equally true, forever. Engram doesn't. Every memory has a **confidence score** that changes over time based on:
+
+- New evidence that reinforces or contradicts it
+- How recently it was accessed
+- Whether competing memories suppress it
+- Whether it was explicitly contradicted
+
+This means agents built on Engram stop confidently acting on stale, wrong, or contradicting information.
+
+## Why Engram?
+
+<CardGroup cols={2}>
+  <Card title="Calibrated Confidence" icon="gauge" color="#6366f1">
+    Log-odds arithmetic keeps confidence scores as properly calibrated probabilities — not raw cosine similarity passed off as certainty.
+  </Card>
+  <Card title="Contradiction Detection" icon="triangle-exclamation" color="#a78bfa">
+    When new information contradicts an existing belief, Engram detects it and handles it correctly — demoting, archiving, or allowing coexistence based on contradiction type.
+  </Card>
+  <Card title="Memory Lifecycle" icon="clock-rotate-left" color="#818cf8">
+    Unused memories decay. Frequently accessed ones strengthen. Competing similar memories suppress each other. The agent's knowledge matures over time.
+  </Card>
+  <Card title="Knowledge Health" icon="heart-pulse" color="#60a5fa">
+    A metacognitive layer surfaces the overall health of an agent's knowledge — confidence distribution, contradiction count, staleness indicators, learning velocity.
+  </Card>
+</CardGroup>
+
+## How it works
+
+Engram is a **database layer**, not another LLM consumer. In embedding-only mode (`LLM_PROVIDER=none`), it runs entirely on pgvector + heuristics with zero external API calls on the memory store path.
+
+```
+Your Agent  →  POST /v1/memories  →  Engram  →  PostgreSQL + pgvector
+Your Agent  ←  GET /v1/memories/recall  ←  Hybrid vector + graph recall
+```
+
+When a memory is stored:
+1. An embedding is generated (OpenAI or local)
+2. Similar existing memories are found via HNSW index
+3. Contradiction detection runs (LLM-based or embedding-based)
+4. The memory is stored with an initial confidence score based on evidence type
+5. Graph edges are built to connected memories
+
+When memories are recalled:
+1. The query is embedded
+2. HNSW approximate nearest neighbour finds candidate memories
+3. Graph traversal surfaces thematically connected memories not caught by vector search
+4. Results are scored by `similarity × confidence × freshness` and ranked
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────┐
+│                  Your AI Agent                   │
+└──────────────────────┬──────────────────────────┘
+                       │ HTTP / Python SDK
+┌──────────────────────▼──────────────────────────┐
+│              Engram REST API (Go)                │
+│  ┌────────────┐  ┌────────────┐  ┌────────────┐ │
+│  │  Memory    │  │Contradiction│  │  Cognitive  │ │
+│  │  Service   │  │  Detector  │  │  Health    │ │
+│  └─────┬──────┘  └────────────┘  └────────────┘ │
+│        │                                         │
+│  ┌─────▼──────────────────────────────────────┐  │
+│  │        PostgreSQL + pgvector (HNSW)        │  │
+│  └────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────┘
+```
+
+## Get started
+
+<CardGroup cols={2}>
+  <Card
+    title="Quickstart"
+    icon="rocket"
+    href="/quickstart"
+  >
+    Store your first memory and run your first recall in 5 minutes.
+  </Card>
+  <Card
+    title="Python SDK"
+    icon="python"
+    href="/sdk/overview"
+  >
+    `pip install engram.to` — full async + sync support with Pydantic v2 models.
+  </Card>
+  <Card
+    title="Self-Hosting"
+    icon="server"
+    href="/self-hosting/docker"
+  >
+    Run Engram on your own infrastructure with Docker Compose in one command.
+  </Card>
+  <Card
+    title="Benchmarks"
+    icon="chart-bar"
+    href="/benchmarks"
+  >
+    82.0% on LongMemEval (ICLR 2025). Full per-task results and methodology.
+  </Card>
+</CardGroup>
