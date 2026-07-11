@@ -1,0 +1,101 @@
+---
+title: Working Memory & Metacognition
+description: Long-term recall finds what's similar to a query. Working memory assembles what's relevant right now — a small, goal-biased set of memories pulled together by spreading activation. Plus the agent's ability to reason about its own knowledge.
+---
+
+[Recall](/concepts/graph-retrieval) answers "what do I know that's similar to this query?" **Working memory** answers a different question: "given where I am and what I'm trying to do *right now*, what should be in mind?" It's a small, fast, goal-biased context block — modeled on human working memory — that you assemble at the start of a turn and inject into the prompt.
+
+On top of that, Engram is **metacognitive**: it can assess how much to trust its own beliefs, notice where its knowledge is thin, and measure whether its confidence is actually calibrated.
+
+## Spreading activation
+
+You give working memory a few **cues** (and optionally a **goal**). Each cue directly activates the memories closest to it, and that activation **spreads** across the knowledge graph to connected memories — attenuating with each hop. The most-activated memories win the limited slots.
+
+| Mechanism | Behavior |
+|---|---|
+| Slot limit | **7±2** memories (Miller's Law) — working memory stays small on purpose |
+| Spread | Activation flows to graph neighbors, decaying **0.5× per hop**, up to **2 hops** |
+| Goal bias | Memories relevant to the stated goal are boosted (**1.2×**) |
+| Schema bias | Memories matching an active [schema](/concepts/memory-types) are boosted (**1.1×**) |
+| Recency | Recently activated memories stay warm and decay gradually over time |
+
+The result is an **assembled context block**, ready to drop into a system prompt — not a ranked list you have to post-process.
+
+```python
+from engram import Engram
+client = Engram(base_url="http://localhost:8080", api_key="mk_...")
+
+ctx = client.cognitive.activate(
+    agent_id=agent.id,
+    cues=["the deployment is failing", "staging environment"],
+    goal="help the user roll back safely",
+)
+print(ctx.context_block)   # inject this into your prompt
+```
+
+```bash
+curl -X POST http://localhost:8080/v1/cognitive/activate \
+  -H "Authorization: Bearer mk_..." \
+  -d '{"agent_id":"AGENT","cues":["deployment failing","staging"],"goal":"roll back safely"}'
+```
+
+In [MCP](/guides/mcp) this is the `activate_context` tool — call it once per turn to load the moment's context.
+
+## The working-memory session
+
+Activation runs against a **working-memory session** that holds the current goal and the recently activated set, so context carries across turns within a task.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /v1/cognitive/activate` | Activate memories for the given cues/goal and return the context block |
+| `GET /v1/cognitive/session` | Inspect the current working-memory session |
+| `PUT /v1/cognitive/goal` | Update the active goal (re-biases future activation) |
+| `DELETE /v1/cognitive/session` | Clear working memory (e.g. when the task changes) |
+
+## Metacognition
+
+Engram can reason about its *own* knowledge — not just retrieve it. This is what lets an agent say "I'm not sure" instead of confidently guessing.
+
+| Capability | Endpoint / MCP tool | What it tells you |
+|---|---|---|
+| **Reflection** | `POST /v1/cognitive/reflect` · `reflect` | A summary of the agent's knowledge state: confidence distribution, uncertainty, and strategy |
+| **Confidence assessment** | `GET /v1/cognitive/confidence` · `assess_confidence` | How much to trust a specific belief, adjusted for recency, reinforcement, source reliability, and contradictions |
+| **Uncertainty detection** | `GET /v1/cognitive/uncertainty` · `detect_uncertainty` | Where knowledge is weak — low-confidence, stale, or conflicting areas |
+| **Knowledge health** | `GET /v1/cognitive/health` · `knowledge_health` | Counts by type, average confidence, contradiction count, at-risk memories |
+| **Calibration** | `GET /v1/cognitive/calibration` · `get_calibration` | Whether stated confidence matches real accuracy — measured, not assumed |
+
+### Measured calibration
+
+Confidence is only useful if it's *honest*. Engram measures calibration from labeled evidence (feedback, recorded outcomes, contradictions) and reports the standard metrics:
+
+- **ECE** (Expected Calibration Error) — average gap between stated confidence and observed accuracy
+- **MCE** (Maximum Calibration Error) — the worst-bucket gap
+- **Brier score** — overall accuracy of probabilistic predictions
+- A **reliability diagram** — confidence vs. observed accuracy, per bucket
+
+```bash
+curl "http://localhost:8080/v1/cognitive/calibration?agent_id=AGENT" \
+  -H "Authorization: Bearer $API_KEY"
+```
+
+<Note>
+Calibration returns `insufficient` until enough labeled evidence has accrued — Engram won't fabricate a calibration score from too little data. Feed it signal with [`record_feedback`](/guides/mcp) and episode outcomes, and the metrics sharpen over time.
+</Note>
+
+## When to reach for each
+
+<CardGroup cols={2}>
+  <Card title="Use recall" icon="magnifying-glass">
+    You have a query and want the most relevant stored memories. See [Graph Retrieval](/concepts/graph-retrieval).
+  </Card>
+  <Card title="Use working memory" icon="brain">
+    You're mid-task and want a small, goal-biased context block assembled for this turn.
+  </Card>
+  <Card title="Use metacognition" icon="gauge">
+    You want the agent to know how sure it should be — or to admit it doesn't know.
+  </Card>
+  <Card title="Use calibration" icon="chart-line">
+    You want to verify, with numbers, that the confidence scores can be trusted.
+  </Card>
+</CardGroup>
+</content>

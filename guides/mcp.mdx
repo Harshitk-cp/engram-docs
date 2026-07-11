@@ -5,7 +5,54 @@ description: Use Engram as a memory tool in Claude Desktop, Cursor, Windsurf, an
 
 Engram ships an [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that exposes memory operations as tools and resources. Any MCP-compatible host — Claude Desktop, Cursor, Windsurf, or your own agent — can use it to give AI sessions persistent memory.
 
-## Install
+There are two ways to connect:
+
+- **Hosted (HTTP)** — point your client at a running Engram server's built-in `/mcp` endpoint with just an API key. No install. Best for Engram Cloud or any server you can reach over the network.
+- **Local binary (stdio)** — run the `engram-mcp` binary next to your client. Best for fully local/offline setups.
+
+## Connect over HTTP (no install)
+
+Every Engram server — including **Engram Cloud** — exposes a built-in MCP endpoint at **`/mcp`** (Streamable HTTP), authenticated by your normal Engram API key. This is the fastest way to connect: no binary, no environment variables.
+
+<CodeGroup>
+```bash Engram Cloud
+claude mcp add --transport http engram https://console.hakuya.ai/mcp \
+  --header "Authorization: Bearer mk_or_rk_your_key"
+```
+
+```bash Self-hosted
+claude mcp add --transport http engram https://your-engram-host/mcp \
+  --header "Authorization: Bearer mk_or_rk_your_key"
+```
+</CodeGroup>
+
+Each call runs as the tenant that owns the key, so your data stays isolated. To set a default agent — so tool calls don't need to pass `agent_id` every time — append it to the URL:
+
+```
+https://console.hakuya.ai/mcp?agent_id=<agent-uuid>
+```
+
+Any MCP client that supports remote HTTP servers can connect with the same URL + `Authorization` header. For hosts configured via JSON (e.g. Claude Desktop builds with remote-server support):
+
+```json
+{
+  "mcpServers": {
+    "engram": {
+      "type": "http",
+      "url": "https://console.hakuya.ai/mcp",
+      "headers": { "Authorization": "Bearer mk_or_rk_your_key" }
+    }
+  }
+}
+```
+
+<Note>
+  Need a fully offline setup, or a host that doesn't support remote MCP servers? Use the [local `engram-mcp` binary](#install-the-local-binary) instead.
+</Note>
+
+---
+
+## Install the local binary
 
 Download the latest binary for your platform from [GitHub Releases](https://github.com/Harshitk-cp/engram/releases):
 
@@ -192,6 +239,82 @@ List all agents registered under your API key. Takes no parameters.
 
 ---
 
+## Full tool reference
+
+The six tools above are the everyday core. The MCP server exposes **37 tools** in total — the same cognitive surface as the REST API. The rest are grouped below. Tools marked **admin** require an admin-scoped key (`mk_...`).
+
+### Memory & provenance
+
+| Tool | Description |
+|---|---|
+| `get_memory` | Fetch a single memory by UUID with its content, type, confidence, tier, and provenance. |
+| `list_memories` | Browse an agent's stored memories (most recent first) to audit what it knows. |
+| `explain_memory` | The full mutation history of a memory — every create/reinforce/decay/contradict/redact event with confidence deltas and reasons. The "why does it believe this?" trail. |
+| `restore_memory` | Restore (un-archive) a soft-deleted memory by UUID. |
+| `record_feedback` | Record feedback on a memory to drive belief dynamics — `helpful`/`used` reinforce; `unhelpful`/`contradicted`/`outdated` weaken; `ignored` lightly penalizes. |
+| `ingest_conversation` | Extract and store memories from a conversation transcript in one call (facts, preferences, decisions, constraints with provenance/confidence). Ideal at end of session. |
+
+### Episodic & procedural
+
+| Tool | Description |
+|---|---|
+| `record_episode` | Record a discrete experience/interaction, optionally with its outcome (success/failure/neutral). Episodes consolidate into procedures and beliefs. |
+| `recall_episodes` | Recall past experiences semantically similar to a query, with their outcomes. |
+| `match_procedures` | Find learned procedures (trigger→action skills) that match the current situation, to reuse approaches that worked before. |
+
+### Metacognition & calibration
+
+| Tool | Description |
+|---|---|
+| `knowledge_health` | Overall health of an agent's knowledge: counts by type, average confidence, contradictions, at-risk memories, uncertainty areas. |
+| `assess_confidence` | Metacognitive assessment of how much to trust a specific memory — adjusted confidence accounting for recency, reinforcement, source reliability, and contradictions. |
+| `detect_uncertainty` | Surface the areas where knowledge is weak or uncertain (low confidence, stale, conflicting), optionally focused on a topic. |
+| `reflect` | Run a metacognitive reflection pass over the agent's knowledge and return a summary of its state. |
+| `get_calibration` | Measure how well-calibrated confidence scores are: ECE, MCE, Brier score, and a reliability diagram. Returns `insufficient` until enough labeled evidence accrues. |
+| `consolidate` | Trigger the consolidation pipeline: process episodes into beliefs, learn procedures, form schemas, and prune/decay stale memories. |
+
+### Working memory & schemas
+
+| Tool | Description |
+|---|---|
+| `activate_context` | Load working memory for the moment: given cues and an optional goal, spreading activation selects the most relevant memories/episodes/skills and returns an assembled context block ready to inject. |
+| `list_schemas` | List an agent's schemas — higher-order mental models (user archetypes, situation templates, causal models) formed by clustering related memories. |
+| `match_schemas` | Find the schemas that apply to the current query/context. |
+| `list_entities` | List entities (people, things, concepts) in the knowledge graph, with how many memories mention each. |
+
+### Multi-subject (anchors, sessions, canon)
+
+| Tool | Description |
+|---|---|
+| `create_anchor` | Create an anchor — a subject memories can be about (customer, patient, guest, account). Anchored memories are isolated per-subject and erasable per-subject for GDPR. |
+| `list_anchors` | List the subjects (anchors) this tenant has memories about, optionally filtered by type. |
+| `forget_subject` | **GDPR right-to-be-forgotten:** permanently erase ALL memories about one subject. Irreversible; a record that the erasure occurred is retained in the audit trail. |
+| `create_session` | Start a conversation/session for short-term memory. Session memories decay after it ends but promote to the subject's durable profile if they recur. |
+| `end_session` | End a session by UUID, triggering promotion of recurring short-term memories. |
+| `list_canon` | List canon — tenant-wide authoritative knowledge shared across all agents (company policies, product facts). |
+
+### Trust, audit & the Provenance Firewall
+
+| Tool | Description |
+|---|---|
+| `verify_audit` | Verify the tenant's tamper-evident audit trail. Recomputes the per-tenant SHA-256 hash chain over every mutation and reports whether it's intact, entries checked, and the chain head. Any edit/insertion/deletion/reordering makes it invalid. |
+| `list_contradictions` | List pairs of the agent's beliefs that conflict, for review or resolution. |
+| `list_quarantine` | **admin** — List the Provenance Firewall queue: untrusted memories held out of recall and belief logic pending review. |
+| `release_memory` | **admin** — Release a quarantined memory into active memory after review (binding recomputed). Recorded in the audit chain. |
+| `reject_memory` | **admin** — Permanently discard a quarantined memory after review. Recorded in the audit chain. |
+
+### Agents
+
+| Tool | Description |
+|---|---|
+| `create_agent` | Create a new agent under your tenant. Returns the agent UUID to use with the other tools. |
+
+<Note>
+See [Subjects, Sessions & Canon](/concepts/scopes) for the multi-subject model, [Audit & Provenance Firewall](/concepts/audit-provenance) for the trust layer, and [Working Memory](/concepts/working-memory) for spreading activation.
+</Note>
+
+---
+
 ## Resources
 
 Engram also exposes two MCP resources that host applications can read:
@@ -207,6 +330,10 @@ Returns a plain-text snapshot of the agent's memory state: hot-tier count and to
 ---
 
 ## SSE and HTTP transports
+
+<Note>
+  To connect a client to a **running Engram server**, prefer the built-in [`/mcp` endpoint](#connect-over-http-no-install) above — you don't need to run `engram-mcp` at all. The transports below are for running `engram-mcp` itself as a standalone gateway (e.g. in front of a server that doesn't expose `/mcp`).
+</Note>
 
 The default transport is `stdio` (for local tool use). For remote or browser-based setups, start the server in SSE or HTTP mode:
 

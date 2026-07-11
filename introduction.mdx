@@ -1,20 +1,20 @@
 ---
 title: Introduction
-description: Memory infrastructure for AI agents — with calibrated confidence, contradiction detection, and lifecycle management.
+description: Provable memory infrastructure for AI agents — provenance on every belief, a tamper-evident audit trail, calibrated confidence, and per-subject erasure.
 ---
 
 ## What is Engram?
 
-Engram is **memory infrastructure for AI agents**. It is a REST API + SDK that gives your agents persistent, reliable memory — not just storage and retrieval, but a cognitive layer that tracks *how confident* the agent should be about each thing it knows.
+Engram is **provable memory infrastructure for AI agents**. It's a REST API, Python SDK, and [MCP server](/guides/mcp) that gives your agents persistent, reliable memory — not just storage and retrieval, but a cognitive layer that tracks *how confident* the agent should be about each thing it knows, **and** records where every belief came from so you can prove it.
 
-Most memory systems treat every stored fact as equally true, forever. Engram doesn't. Every memory has a **confidence score** that changes over time based on:
+Most memory systems are a black box: every stored fact is treated as equally true, forever, with no record of how it got there. Engram doesn't work that way. Every memory has a **confidence score** that changes over time based on:
 
 - New evidence that reinforces or contradicts it
 - How recently it was accessed
 - Whether competing memories suppress it
 - Whether it was explicitly contradicted
 
-This means agents built on Engram stop confidently acting on stale, wrong, or contradicting information.
+…and every one of those changes is written to a **tamper-evident audit trail**. This means agents built on Engram stop confidently acting on stale, wrong, or contradicting information — and you can always prove *what* the agent knows and *why* it believes it.
 
 ## Why Engram?
 
@@ -30,6 +30,12 @@ This means agents built on Engram stop confidently acting on stale, wrong, or co
   </Card>
   <Card title="Knowledge Health" icon="heart-pulse" color="#60a5fa">
     A metacognitive layer surfaces the overall health of an agent's knowledge — confidence distribution, contradiction count, staleness indicators, learning velocity.
+  </Card>
+  <Card title="Provenance & Audit" icon="shield-check" color="#6366f1" href="/concepts/audit-provenance">
+    Every belief carries its source. Every change appends to a per-tenant **SHA-256 hash chain** you can verify and export. Untrusted writes are held behind a **Provenance Firewall** until reviewed.
+  </Card>
+  <Card title="Per-Subject Isolation" icon="users" color="#a78bfa" href="/concepts/scopes">
+    One agent can serve thousands of subjects with full isolation — and **crypto-shred any one of them** on request (GDPR Article 17, EU AI Act), while keeping the audit record that it happened.
   </Card>
 </CardGroup>
 
@@ -57,23 +63,16 @@ When memories are recalled:
 
 ## Architecture
 
-```
-┌─────────────────────────────────────────────────┐
-│                  Your AI Agent                   │
-└──────────────────────┬──────────────────────────┘
-                       │ HTTP / Python SDK
-┌──────────────────────▼──────────────────────────┐
-│              Engram REST API (Go)                │
-│  ┌────────────┐  ┌────────────┐  ┌────────────┐ │
-│  │  Memory    │  │Contradiction│  │  Cognitive  │ │
-│  │  Service   │  │  Detector  │  │  Health    │ │
-│  └─────┬──────┘  └────────────┘  └────────────┘ │
-│        │                                         │
-│  ┌─────▼──────────────────────────────────────┐  │
-│  │        PostgreSQL + pgvector (HNSW)        │  │
-│  └────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────┘
-```
+<Frame caption="The Engram cognitive core — six layers from client entry to durable storage.">
+  <img src="https://github.com/user-attachments/assets/793476d5-60da-4527-94a3-d474933a4dea" alt="Engram architecture — six layers: client entry points (REST/SDK and MCP), the Provenance Firewall with its quarantine queue, the cognitive core (semantic / episodic / procedural / working memory, contradiction detection, consolidation, metacognition & calibration), per-subject isolation with crypto-shred erasure, the SHA-256 tamper-evident audit chain, and PostgreSQL + pgvector storage." />
+</Frame>
+
+1. **Clients** — agents reach Engram over REST/SDK or the [MCP server](/guides/mcp).
+2. **[Provenance Firewall](/concepts/audit-provenance)** — untrusted writes are quarantined before they can influence anything.
+3. **Cognitive core** — the four [memory systems](/concepts/memory-types) plus contradiction detection, consolidation, and [working memory & metacognition](/concepts/working-memory).
+4. **[Multi-subject isolation](/concepts/scopes)** — thousands of subjects kept separate, each crypto-shreddable on request.
+5. **[Audit chain](/concepts/audit-provenance)** — every memory event recorded in a per-tenant SHA-256 hash chain.
+6. **Storage** — PostgreSQL + pgvector (HNSW) for durable vector + relational data.
 
 ## Get started
 
@@ -104,6 +103,6 @@ When memories are recalled:
     icon="chart-bar"
     href="/benchmarks"
   >
-    82.0% on LongMemEval (ICLR 2025). Full per-task results and methodology.
+    91.4% on LongMemEval (ICLR 2025). Full per-task results and methodology.
   </Card>
 </CardGroup>

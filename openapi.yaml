@@ -113,6 +113,115 @@ components:
           type: string
           format: date-time
 
+    Anchor:
+      type: object
+      description: A tenant-scoped referent (subject) that memories are bound to.
+      properties:
+        id:
+          type: string
+          format: uuid
+        agent_id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        entity_type:
+          type: string
+          enum: [person, organization, tool, concept, location, event, product, other]
+        aliases:
+          type: array
+          items:
+            type: string
+        external_id:
+          type: string
+        is_anchor:
+          type: boolean
+        metadata:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Session:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        agent_id:
+          type: string
+          format: uuid
+        anchor_id:
+          type: string
+          format: uuid
+        external_id:
+          type: string
+        status:
+          type: string
+          enum: [active, ended, expired]
+        metadata:
+          type: object
+          additionalProperties: true
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    EngineSettings:
+      type: object
+      description: Per-tenant cognitive-engine tuning. Values are clamped to safe ranges on write.
+      properties:
+        decay_base_rate:
+          type: number
+          format: float
+          description: λ (per hour) in the decay formula. Higher = faster forgetting.
+        decay_floor:
+          type: number
+          format: float
+          description: Lowest confidence decay alone can drive a memory to.
+        archive_threshold:
+          type: number
+          format: float
+          description: Memories that decay below this are archived.
+        competition_weight:
+          type: number
+          format: float
+          description: How strongly higher-confidence similar memories suppress a competitor.
+        reinforcement_log_odds:
+          type: number
+          format: float
+          description: +Δ (log-odds) applied when a memory is reinforced.
+        contradiction_log_odds:
+          type: number
+          format: float
+          description: −Δ (log-odds) applied when a memory is contradicted.
+        firewall_enabled:
+          type: boolean
+          description: Turns on write-time quarantine of untrusted memories (Provenance Firewall).
+        quarantine_provenances:
+          type: array
+          items:
+            type: string
+          description: Provenances auto-quarantined when the firewall is on (e.g. inferred, agent).
+
     Error:
       type: object
       properties:
@@ -140,6 +249,24 @@ tags:
     description: Outcome recording and implicit feedback
   - name: Keys
     description: API key management
+  - name: Anchors
+    description: Multi-subject anchors — the referents memories are bound to
+  - name: Sessions
+    description: Conversation/interaction sessions
+  - name: Canon
+    description: Tenant-shared, authoritative knowledge
+  - name: Audit
+    description: Tamper-evident audit trail (admin)
+  - name: Provenance Firewall
+    description: Write-time quarantine review queue (admin)
+  - name: Admin
+    description: Audited admin operations — redaction, contradiction resolution, GDPR erasure
+  - name: Billing
+    description: Managed-cloud plan and usage (admin)
+  - name: Settings
+    description: Per-tenant engine tuning
+  - name: Embedding
+    description: Active embedding configuration
 
 paths:
   /health:
@@ -790,6 +917,41 @@ paths:
       responses:
         "204":
           description: Memory deleted
+
+    patch:
+      summary: Update memory (admin)
+      description: "Admin only. An audited correction of a memory's confidence and/or content."
+      tags: [Admin]
+      operationId: adminUpdateMemory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                confidence:
+                  type: number
+                  format: float
+                content:
+                  type: string
+                reason:
+                  type: string
+      responses:
+        "200":
+          description: Memory updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Memory"
 
   /v1/memories/{id}/restore:
     post:
@@ -1753,3 +1915,853 @@ paths:
       responses:
         "201":
           description: Feedback recorded
+
+  # ---------------------------------------------------------------------------
+  # Anchors (multi-subject)
+  # ---------------------------------------------------------------------------
+  /v1/anchors:
+    get:
+      summary: List anchors
+      description: Lists tenant-scoped anchors (subjects). Optionally filter by entity type.
+      tags: [Anchors]
+      operationId: listAnchors
+      parameters:
+        - name: entity_type
+          in: query
+          schema:
+            type: string
+            enum: [person, organization, tool, concept, location, event, product, other]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+      responses:
+        "200":
+          description: Anchor list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  anchors:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Anchor"
+                  count:
+                    type: integer
+
+    post:
+      summary: Create anchor
+      description: Creates a tenant-scoped subject that memories can be bound to.
+      tags: [Anchors]
+      operationId: createAnchor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                entity_type:
+                  type: string
+                  enum: [person, organization, tool, concept, location, event, product, other]
+                external_id:
+                  type: string
+                aliases:
+                  type: array
+                  items:
+                    type: string
+                metadata:
+                  type: object
+                  additionalProperties: true
+                agent_id:
+                  type: string
+                  format: uuid
+      responses:
+        "201":
+          description: Anchor created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Anchor"
+
+  /v1/anchors/{id}:
+    get:
+      summary: Get anchor
+      tags: [Anchors]
+      operationId: getAnchor
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Anchor
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Anchor"
+
+    delete:
+      summary: Delete anchor
+      description: >-
+        Unlinks the anchor by default. With `?purge=true` performs GDPR/HIPAA
+        hard erasure — deletes the anchor's bound memory traces, then the anchor.
+      tags: [Anchors]
+      operationId: deleteAnchor
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: purge
+          in: query
+          description: When true, hard-deletes the anchor's bound memories (GDPR erasure).
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Anchor deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted:
+                    type: boolean
+                  purged:
+                    type: boolean
+                  memories_purged:
+                    type: integer
+
+  /v1/anchors/{id}/memories:
+    get:
+      summary: List anchor memories
+      description: Returns the durable profile bound to an anchor — its memory traces.
+      tags: [Anchors]
+      operationId: listAnchorMemories
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+      responses:
+        "200":
+          description: Bound memories
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  memories:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Memory"
+                  count:
+                    type: integer
+
+  # ---------------------------------------------------------------------------
+  # Sessions
+  # ---------------------------------------------------------------------------
+  /v1/sessions:
+    post:
+      summary: Create session
+      tags: [Sessions]
+      operationId: createSession
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                anchor_id:
+                  type: string
+                  format: uuid
+                anchor_external_id:
+                  type: string
+                  description: Resolve the anchor by its external ID instead of anchor_id.
+                external_id:
+                  type: string
+                metadata:
+                  type: object
+                  additionalProperties: true
+      responses:
+        "201":
+          description: Session created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+
+  /v1/sessions/{id}:
+    get:
+      summary: Get session
+      tags: [Sessions]
+      operationId: getSession
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+
+  /v1/sessions/{id}/end:
+    post:
+      summary: End session
+      description: Closes a session and sets when its session-scoped memory should be swept.
+      tags: [Sessions]
+      operationId: endSession
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Session ended
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ended:
+                    type: boolean
+                  expires_at:
+                    type: string
+                    format: date-time
+
+  # ---------------------------------------------------------------------------
+  # Canon (tenant-shared knowledge)
+  # ---------------------------------------------------------------------------
+  /v1/canon:
+    get:
+      summary: List canon memories
+      description: Tenant-shared, authoritative knowledge. Readable by any authenticated caller.
+      tags: [Canon]
+      operationId: listCanon
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+      responses:
+        "200":
+          description: Canon list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  memories:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Memory"
+                  count:
+                    type: integer
+
+    post:
+      summary: Create canon memory
+      description: "Admin only. Creates tenant-shared authoritative knowledge. Idempotent on identical content (returns 200 if a match exists)."
+      tags: [Canon]
+      operationId: createCanon
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id, content]
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                content:
+                  type: string
+                type:
+                  type: string
+                  enum: [preference, fact, decision, constraint]
+                source:
+                  type: string
+                confidence:
+                  type: number
+                  format: float
+                event_date:
+                  type: string
+                metadata:
+                  type: object
+                  additionalProperties: true
+      responses:
+        "201":
+          description: Canon memory created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Memory"
+                  - type: object
+                    properties:
+                      tier:
+                        type: string
+                      tier_reason:
+                        type: string
+        "200":
+          description: Existing canon memory with identical content returned
+
+  /v1/canon/{id}:
+    delete:
+      summary: Delete canon memory
+      description: Admin only.
+      tags: [Canon]
+      operationId: deleteCanon
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Canon memory deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted:
+                    type: boolean
+
+  # ---------------------------------------------------------------------------
+  # Audit trail (admin)
+  # ---------------------------------------------------------------------------
+  /v1/audit/verify:
+    get:
+      summary: Verify audit chain
+      description: "Admin only. Recomputes the tenant's tamper-evident hash chain and reports whether the audit trail is intact."
+      tags: [Audit]
+      operationId: verifyAudit
+      responses:
+        "200":
+          description: Verification result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid:
+                    type: boolean
+                  checked:
+                    type: integer
+                  break_seq:
+                    type: integer
+                  reason:
+                    type: string
+                  head_seq:
+                    type: integer
+                  head_hash:
+                    type: string
+                  signed:
+                    type: boolean
+                  verified_at:
+                    type: string
+                    format: date-time
+
+  /v1/audit/chain:
+    get:
+      summary: Get audit chain entries
+      description: "Admin only. Returns recent hash-chain rows (seq, prev_hash, row_hash) for the tenant."
+      tags: [Audit]
+      operationId: getAuditChain
+      parameters:
+        - name: agent_id
+          in: query
+          description: Filter to one agent's records within the tenant chain.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+            maximum: 500
+      responses:
+        "200":
+          description: Chain entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                  count:
+                    type: integer
+
+  /v1/audit/export:
+    get:
+      summary: Export audit trail
+      description: "Admin only. Streams the tenant's full audit trail as NDJSON with a signed trailer (HMAC of the head hash when a signing key is configured)."
+      tags: [Audit]
+      operationId: exportAudit
+      responses:
+        "200":
+          description: NDJSON export
+          content:
+            application/x-ndjson:
+              schema:
+                type: string
+
+  # ---------------------------------------------------------------------------
+  # Provenance Firewall / Quarantine (admin)
+  # ---------------------------------------------------------------------------
+  /v1/agents/{id}/quarantine:
+    get:
+      summary: List quarantined memories
+      description: "Admin only. Returns the Provenance Firewall review queue for an agent."
+      tags: [Provenance Firewall]
+      operationId: listQuarantine
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: Quarantine queue
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Memory"
+                  total:
+                    type: integer
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+
+  /v1/quarantine/{id}/release:
+    post:
+      summary: Release quarantined memory
+      description: "Admin only. Admits a quarantined trace into active memory."
+      tags: [Provenance Firewall]
+      operationId: releaseQuarantine
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+      responses:
+        "200":
+          description: Memory released
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  memory:
+                    $ref: "#/components/schemas/Memory"
+                  released:
+                    type: boolean
+
+  /v1/quarantine/{id}/reject:
+    post:
+      summary: Reject quarantined memory
+      description: "Admin only. Permanently discards a quarantined trace."
+      tags: [Provenance Firewall]
+      operationId: rejectQuarantine
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+      responses:
+        "204":
+          description: Memory rejected
+
+  # ---------------------------------------------------------------------------
+  # Admin operations (admin-scoped, audited)
+  # ---------------------------------------------------------------------------
+  /v1/admin/memories/{id}/redact:
+    post:
+      summary: Redact memory
+      description: "Admin only. GDPR redaction of a memory's content, written to the audit chain."
+      tags: [Admin]
+      operationId: redactMemory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+      responses:
+        "204":
+          description: Memory redacted
+
+  /v1/admin/contradictions/resolve:
+    post:
+      summary: Resolve contradiction
+      description: "Admin only. Keeps one memory and demotes the contradicting one. Audited."
+      tags: [Admin]
+      operationId: resolveContradiction
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [keep_id, demote_id]
+              properties:
+                keep_id:
+                  type: string
+                  format: uuid
+                demote_id:
+                  type: string
+                  format: uuid
+                reason:
+                  type: string
+      responses:
+        "204":
+          description: Contradiction resolved
+
+  /v1/admin/anchors/{id}/shred:
+    post:
+      summary: Crypto-shred anchor
+      description: "Admin only. Per-subject cryptographic erasure (GDPR). Returns the number of traces shredded."
+      tags: [Admin]
+      operationId: cryptoShredAnchor
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+      responses:
+        "200":
+          description: Anchor shredded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  shredded:
+                    type: integer
+
+  /v1/admin/agents/{id}/reembed:
+    post:
+      summary: Re-embed agent
+      description: "Admin only. Recomputes an agent's vectors under the currently configured embedding model (same dimension)."
+      tags: [Admin]
+      operationId: reembedAgent
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Agent re-embedded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reembedded:
+                    type: integer
+        "503":
+          description: Re-embedding unavailable (no embedding provider configured)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  # ---------------------------------------------------------------------------
+  # Billing (admin)
+  # ---------------------------------------------------------------------------
+  /v1/billing:
+    get:
+      summary: Get billing state
+      description: "Admin only. Returns the org's plan, limits, current-period usage, and purchasable plans."
+      tags: [Billing]
+      operationId: getBilling
+      responses:
+        "200":
+          description: Billing state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plan:
+                    type: string
+                  subscription_status:
+                    type: string
+                  limits:
+                    type: object
+                  usage:
+                    type: object
+                  agent_count:
+                    type: integer
+                  billing_enabled:
+                    type: boolean
+                  plans:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        plan:
+                          type: string
+                        limits:
+                          type: object
+                        purchasable:
+                          type: boolean
+
+  /v1/billing/checkout:
+    post:
+      summary: Start checkout
+      description: "Admin only. Starts a Stripe Checkout session for a self-serve plan upgrade. Requires billing to be configured."
+      tags: [Billing]
+      operationId: billingCheckout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan]
+              properties:
+                plan:
+                  type: string
+      responses:
+        "200":
+          description: Checkout session URL
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url:
+                    type: string
+        "503":
+          description: Billing not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/billing/portal:
+    post:
+      summary: Open billing portal
+      description: "Admin only. Opens the Stripe Billing Portal so the customer can change or cancel."
+      tags: [Billing]
+      operationId: billingPortal
+      responses:
+        "200":
+          description: Portal session URL
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url:
+                    type: string
+        "503":
+          description: Billing not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  # ---------------------------------------------------------------------------
+  # Engine settings (per-tenant tuning)
+  # ---------------------------------------------------------------------------
+  /v1/settings:
+    get:
+      summary: Get engine settings
+      description: Returns the tenant's effective engine settings and the built-in defaults.
+      tags: [Settings]
+      operationId: getSettings
+      responses:
+        "200":
+          description: Engine settings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  settings:
+                    $ref: "#/components/schemas/EngineSettings"
+                  defaults:
+                    $ref: "#/components/schemas/EngineSettings"
+
+    put:
+      summary: Update engine settings
+      description: "Admin only. Upserts the tenant's engine settings. Values are clamped to safe ranges before persistence."
+      tags: [Settings]
+      operationId: updateSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EngineSettings"
+      responses:
+        "200":
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  settings:
+                    $ref: "#/components/schemas/EngineSettings"
+                  defaults:
+                    $ref: "#/components/schemas/EngineSettings"
+
+  # ---------------------------------------------------------------------------
+  # Embedding config
+  # ---------------------------------------------------------------------------
+  /v1/embedding/info:
+    get:
+      summary: Get embedding configuration
+      description: Returns the deployment's active embedding provider, model, and dimension (read-only).
+      tags: [Embedding]
+      operationId: getEmbeddingInfo
+      responses:
+        "200":
+          description: Embedding configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  provider:
+                    type: string
+                  model:
+                    type: string
+                  dimension:
+                    type: integer
+                  base_url:
+                    type: string
+
+  # ---------------------------------------------------------------------------
+  # Cognitive — calibration
+  # ---------------------------------------------------------------------------
+  /v1/cognitive/calibration:
+    get:
+      summary: Get calibration report
+      description: Returns a measured calibration report — how well stated confidence matches observed outcomes.
+      tags: [Cognitive]
+      operationId: getCalibration
+      parameters:
+        - name: agent_id
+          in: query
+          description: Optional. Scope the report to one agent within the tenant.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Calibration report
+          content:
+            application/json:
+              schema:
+                type: object

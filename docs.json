@@ -30,7 +30,9 @@
               "concepts/confidence",
               "concepts/contradiction",
               "concepts/lifecycle",
-              "concepts/graph-retrieval"
+              "concepts/graph-retrieval",
+              "concepts/working-memory",
+              "concepts/audit-provenance"
             ]
           },
           {

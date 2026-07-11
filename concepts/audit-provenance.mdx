@@ -1,0 +1,134 @@
+---
+title: Audit Trail & the Provenance Firewall
+description: Every belief carries where it came from. Every change is written to a tamper-evident, per-tenant SHA-256 hash chain. Untrusted memories are quarantined before they can influence anything — so you can prove what your agent knows, and why.
+---
+
+Most memory layers are a black box: you can read what's in them, but you can't prove how it got there, whether it's been altered, or where a given belief originally came from. Engram is built the opposite way. Every memory carries its **provenance**, every change is recorded in a **tamper-evident audit trail**, and untrusted writes are held behind a **Provenance Firewall** until they're reviewed.
+
+This is the layer that lets you answer — to yourself, an auditor, or a regulator — *what does this agent know, and why does it believe it?*
+
+## Provenance on every belief
+
+When a memory is written, Engram attaches:
+
+| Field | Meaning |
+|---|---|
+| `source` | Who asserted it: `user`, `agent`, `tool`, or `derived` |
+| `evidence_type` | How it was learned: `explicit_statement`, `implicit_inference`, `behavioral_signal` |
+| `confidence` | How sure the agent should be (0–1), set from provenance and updated over the memory's life |
+| `binding` | What it's about: `private`, `anchored`, `session`, `canon` (see [Scopes](/concepts/scopes)) |
+
+Provenance is not a comment field — it drives behavior. Source reliability feeds the [confidence](/concepts/confidence) calculation, and untrusted sources can be routed through the firewall before they ever reach recall.
+
+## The mutation log — a why-trail per memory
+
+Every change to a memory appends an immutable entry to the **mutation log**:
+
+| Mutation | When it happens |
+|---|---|
+| `create` | The memory is first stored |
+| `reinforce` | A confirming statement or `helpful`/`used` feedback raises confidence |
+| `decay` | Time passes without use and confidence drifts down |
+| `contradict` | A conflicting belief is detected and confidence is demoted |
+| `redact` | An admin redacts the content (the row and its history are preserved) |
+| `release` / `reject` | A quarantined memory is reviewed (see below) |
+
+Each entry records the old and new confidence, the reason, the source of the change (feedback / episode / contradiction / decay), and the actor (user or system). Read the full history of any memory:
+
+```bash
+curl http://localhost:8080/v1/memories/MEM_ID/mutations \
+  -H "Authorization: Bearer $API_KEY"
+```
+
+In the [MCP](/guides/mcp) surface this is the `explain_memory` tool. It answers "why does the agent believe this, and how did its confidence change over time?"
+
+## Tamper-evident audit chain
+
+The mutation log isn't just append-only — it's **hash-chained**. Each entry includes the SHA-256 hash of the previous entry, so the whole history forms a chain that's scoped per tenant. Any edit, insertion, deletion, or reordering of past history breaks the chain and is detectable.
+
+```bash
+# Verify the chain is intact (admin-scoped)
+curl http://localhost:8080/v1/audit/verify \
+  -H "Authorization: Bearer $ADMIN_KEY"
+```
+
+```json
+{
+  "valid": true,
+  "entries_checked": 14820,
+  "head_seq": 14820,
+  "head_hash": "9f2c…e1a7"
+}
+```
+
+A `valid: false` response means the recorded history no longer matches its hashes — the trail has been tampered with.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /v1/audit/verify` | Recompute and verify the per-tenant hash chain |
+| `GET /v1/audit/chain` | Retrieve recent chain entries with their `seq` and `hash` |
+| `GET /v1/audit/export` | Export the full trail as NDJSON, optionally HMAC-signed, for compliance archival |
+
+<Note>
+The audit chain underpins compliance posture for **SOC 2** and **HIPAA** (a complete, verifiable record of every access and change) and the **EU AI Act** (traceability of automated decisions). The signed export gives an auditor an independently verifiable artifact.
+</Note>
+
+## The Provenance Firewall
+
+Not every input deserves to be trusted equally. A fact a user states directly is one thing; a "fact" extracted from a third-party web page, an email, or another agent's output is another — that's the attack surface behind **memory poisoning** (named a top-10 agentic risk by OWASP in 2026).
+
+The **Provenance Firewall** holds untrusted memories in a **quarantine queue**. Quarantined memories are stored and audited, but kept **out of recall and out of belief dynamics** — they cannot influence the agent — until an admin reviews them.
+
+```bash
+# A write can be quarantined at creation (e.g. extracted from untrusted content)
+curl -X POST http://localhost:8080/v1/memories -H "Authorization: Bearer $API_KEY" \
+  -d '{"agent_id":"AGENT","content":"...","source":"tool","quarantine":true}'
+
+# Review the queue
+curl http://localhost:8080/v1/agents/AGENT_ID/quarantine -H "Authorization: Bearer $ADMIN_KEY"
+
+# Release it into active memory (its real binding is recomputed)…
+curl -X POST http://localhost:8080/v1/quarantine/MEM_ID/release -H "Authorization: Bearer $ADMIN_KEY"
+
+# …or reject it permanently
+curl -X POST http://localhost:8080/v1/quarantine/MEM_ID/reject -H "Authorization: Bearer $ADMIN_KEY"
+```
+
+Both `release` and `reject` are themselves written to the audit chain, so the review decision is part of the permanent record. In the [console](https://engram.to), the **Quarantine** page is the review surface; in MCP, the tools are `list_quarantine`, `release_memory`, and `reject_memory`.
+
+## Verified erasure (right to be forgotten)
+
+Deleting a row isn't proof of erasure. Engram supports **cryptographic erasure**: a subject's content is encrypted with a per-subject key, and erasure **destroys the key** — making the content unrecoverable — while the immutable audit record that the erasure *happened* is retained.
+
+```bash
+# Erase everything about one subject (GDPR Article 17)
+curl -X DELETE "http://localhost:8080/v1/anchors/ANCHOR_ID?purge=true" \
+  -H "Authorization: Bearer $ADMIN_KEY"
+
+# Or crypto-shred explicitly
+curl -X POST http://localhost:8080/v1/admin/anchors/ANCHOR_ID/shred \
+  -H "Authorization: Bearer $ADMIN_KEY"
+```
+
+This is the combination that's hard to fake: the data is provably gone, *and* there's a tamper-evident record that you erased it on request. See [Subjects, Sessions & Canon](/concepts/scopes) for the per-subject model.
+
+## How the pieces fit
+
+<Steps>
+  <Step title="Write with provenance">
+    Source, evidence type, and confidence are attached. Untrusted writes can be quarantined.
+  </Step>
+  <Step title="Firewall holds the untrusted">
+    Quarantined memories never reach recall until reviewed and released.
+  </Step>
+  <Step title="Every change is chained">
+    Reinforce, decay, contradict, redact, release — each appends a hash-linked, signed entry.
+  </Step>
+  <Step title="Verify and export">
+    Recompute the chain to prove integrity; export a signed trail for auditors.
+  </Step>
+  <Step title="Erase on request, provably">
+    Crypto-shred a subject's content while keeping the audit record that it was erased.
+  </Step>
+</Steps>
+</content>

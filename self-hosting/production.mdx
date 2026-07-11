@@ -144,22 +144,45 @@ Recommended probe configuration:
 
 ## Monitoring
 
-Engram exposes a JSON metrics endpoint:
+`GET /metrics` serves the **Prometheus text exposition format** by default, so Prometheus, Grafana Agent, or an OpenTelemetry collector can scrape it natively:
 
 ```bash
-GET /metrics
+curl http://localhost:8080/metrics
+# # HELP engram_http_requests_total Total HTTP requests handled.
+# # TYPE engram_http_requests_total counter
+# engram_http_requests_total 1820
+# ...
 ```
 
-Key metrics to alert on:
+Exposed series:
 
-| Metric | Alert threshold |
-|---|---|
-| `recall_latency_p95` | > 500ms |
-| `memory_store_errors` | > 1% error rate |
-| `database_connections` | > 80% of pool |
-| `decay_job_last_run` | > 2 hours ago |
+| Metric | Type | Meaning |
+|---|---|---|
+| `engram_uptime_seconds` | gauge | Seconds since start |
+| `engram_http_requests_total` | counter | Total HTTP requests handled |
+| `engram_http_errors_total` | counter | Responses with a 5xx/error status |
+| `engram_goroutines` | gauge | Current goroutine count |
+| `engram_memory_alloc_bytes` | gauge | Heap in use |
+| `engram_memory_sys_bytes` | gauge | Memory obtained from the OS |
+| `engram_gc_cycles_total` | counter | Completed GC cycles |
 
-For Prometheus scraping, a native `/metrics` endpoint in Prometheus exposition format is on the roadmap (P4-5).
+Pass `Accept: application/json` (or `?format=json`) to get the legacy JSON shape instead. A minimal Prometheus scrape config:
+
+```yaml
+scrape_configs:
+  - job_name: engram
+    static_configs:
+      - targets: ["engram:8080"]
+```
+
+### Health probes
+
+| Endpoint | Use | Checks |
+|---|---|---|
+| `GET /livez` | Kubernetes **liveness** | Process can serve HTTP (no dependencies) |
+| `GET /readyz` (alias of `/health`) | Kubernetes **readiness** | Database connectivity — returns 503 when the DB is unreachable |
+
+Wiring liveness to `/livez` and readiness to `/readyz` lets the orchestrator restart a wedged process without pulling a healthy instance out of rotation during a brief DB blip.
 
 ---
 
